@@ -5,15 +5,19 @@ import json
 import sys
 from html import escape
 from pathlib import Path
+from urllib.error import URLError
 
 from confpoolftn import rank_games
+from confpoolftn.market import fetch_market_spreads
 
 
-def render_dashboard(games: list[dict]) -> str:
+def render_dashboard(games: list[dict], market_spreads: dict | None = None, market_status: str = "Market spreads not fetched") -> str:
+    market_spreads = market_spreads or {}
     rows = []
     for rank, game in zip(range(len(games), 0, -1), games):
         cells = (rank, game["week"], f'{game["away"]} at {game["home"]}',
                  game["winner"], game["spread"], game["total"],
+                 market_spreads.get((str(game["week"]).strip(), game["home"], game["away"]), "Unavailable"),
                  "Home underdog" if game["home_dog"] else "—")
         css = ' class="home-dog"' if game["home_dog"] else ""
         rows.append(f'<tr{css}>' + ''.join(f'<td>{escape(str(value))}</td>' for value in cells) + '</tr>')
@@ -33,7 +37,8 @@ th, td { padding: .7rem; border-bottom: 1px solid #ccd4dc; text-align: left; whi
 th { background: #e8edf2; } tr.home-dog { background: #fff1c2; } tr.home-dog td:last-child { font-weight: bold; }
 </style></head><body><h1>Football projections</h1>
 <p>Matchups are shown as away at home. Highlighted rows indicate home underdogs.</p>
-<div class="table-wrap"><table><thead><tr><th>Rank</th><th>Week</th><th>Matchup</th><th>Winner</th><th>Spread</th><th>Game total</th><th>Home underdog</th></tr></thead><tbody>
+<p>''' + escape(market_status) + '''</p>
+<div class="table-wrap"><table><thead><tr><th>Rank</th><th>Week</th><th>Matchup</th><th>Winner</th><th>Projected spread</th><th>Game total</th><th>Market spread</th><th>Home underdog</th></tr></thead><tbody>
 ''' + '\n'.join(rows) + '</tbody></table></div>' + ''.join(summaries) + '</body></html>\n'
 
 
@@ -53,7 +58,14 @@ def main() -> None:
             source = imports[-1]
         with source.open(encoding="utf-8") as saved:
             projections = json.load(saved)["DVOA Game Projections.csv"]
-        html = render_dashboard(rank_games(projections))
+        games = rank_games(projections)
+        try:
+            spreads, fetched = fetch_market_spreads()
+            status = f"ESPN sportsbook spreads fetched {fetched}; update time of individual lines is not provided. Pregame games only."
+        except (OSError, URLError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            spreads = {}
+            status = f"Market spreads unavailable: {exc}"
+        html = render_dashboard(games, spreads, status)
         output = args.output or args.data_dir / "dashboard.html"
         output.write_text(html, encoding="utf-8")
     except (OSError, ValueError, KeyError, TypeError) as exc:

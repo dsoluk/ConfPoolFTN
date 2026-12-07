@@ -27,6 +27,17 @@ older import, use `uv run confpoolftn-dashboard --import-file PATH`. Use
 `--data-dir PATH` to find imports in another directory, or `--output PATH` to
 choose the HTML file location.
 
+Each dashboard run fetches ESPN's current NFL scoreboard and displays the
+available pregame sportsbook spread and provider for matching week and teams.
+Run the dashboard command again and reload the page to refresh, including
+shortly before Sunday kickoff. The displayed time is the fetch time, not the
+line's update time; ESPN does not provide a freshness guarantee. Lines can
+change or disappear after kickoff, and unavailable or unmatched games show
+`Unavailable`. If the fetch fails, projections remain visible with an error.
+The saved projections do not contain a season year, so use the current week's
+import; older imports could match a current-season game with the same week and
+teams. ESPN's unofficial endpoint may change or be unavailable.
+
 Use `--downloads PATH` to select another input directory and `--data-dir PATH`
 to select another destination for the saved imports. Run tests with
 `python3 -m unittest discover -s tests`.

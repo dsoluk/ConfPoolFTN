@@ -11,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from confpoolftn import display_games, main, rank_games
 from confpoolftn.dashboard import main as dashboard_main, render_dashboard
+from confpoolftn.market import fetch_market_spreads
 
 
 class AppTests(unittest.TestCase):
@@ -20,7 +21,7 @@ class AppTests(unittest.TestCase):
             {"Week": "1", "Home": "SF", "Away": "SEA", "Home Pts": "25", "Away Pts": "25"},
         ])
         html = render_dashboard(games)
-        self.assertIn('<tr class="home-dog"><td>2</td><td>1</td><td>KC at &lt;DEN&gt;</td><td>KC</td><td>10</td><td>50</td><td>Home underdog</td></tr>', html)
+        self.assertIn('<tr class="home-dog"><td>2</td><td>1</td><td>KC at &lt;DEN&gt;</td><td>KC</td><td>10</td><td>50</td><td>Unavailable</td><td>Home underdog</td></tr>', html)
         self.assertIn('<td>1</td><td>1</td><td>SEA at SF</td><td>TIE</td>', html)
         self.assertIn('Highest projected team score: KC (30)', html)
         self.assertIn('Lowest projected team score: &lt;DEN&gt; (20)', html)
@@ -36,10 +37,31 @@ class AppTests(unittest.TestCase):
                 (root / name).write_text(json.dumps({"DVOA Game Projections.csv": [
                     {"Week": "1", "Home": team, "Away": "KC", "Home Pts": "20", "Away Pts": "10"}
                 ]}))
-            with patch.object(sys, "argv", ["dashboard", "--data-dir", str(root)]), contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(sys, "argv", ["dashboard", "--data-dir", str(root)]), patch("confpoolftn.dashboard.fetch_market_spreads", side_effect=OSError("offline")), contextlib.redirect_stdout(io.StringIO()):
                 dashboard_main()
             self.assertIn('KC at NEW', (root / "dashboard.html").read_text())
+            self.assertIn('Market spreads unavailable: offline', (root / "dashboard.html").read_text())
             self.assertEqual(len(list(root.glob("import-*.json"))), 2)
+
+    def test_market_spreads_and_dashboard_matching(self):
+        competitors = [{"homeAway": "home", "team": {"abbreviation": "WSH"}},
+                       {"homeAway": "away", "team": {"abbreviation": "JAC"}}]
+        data = {"week": {"number": 13}, "events": [{"competitions": [
+            {"status": {"type": {"state": "pre"}}, "competitors": competitors,
+             "odds": [{"details": "JAX -3.5", "provider": {"name": "DraftKings"}}]},
+            {"status": {"type": {"state": "post"}}, "competitors": competitors,
+             "odds": [{"details": "WAS -9"}]},
+        ]}]}
+        with patch("confpoolftn.market.urlopen", return_value=io.BytesIO(json.dumps(data).encode())):
+            spreads, fetched = fetch_market_spreads()
+        self.assertEqual(spreads, {("13", "WAS", "JAX"): "JAX -3.5 (DraftKings)"})
+        self.assertTrue(fetched)
+        games = rank_games([{"Week": "13", "Home": "WAS", "Away": "JAX", "Home Pts": "21", "Away Pts": "20"},
+                            {"Week": "12", "Home": "WAS", "Away": "JAX", "Home Pts": "21", "Away Pts": "20"}])
+        html = render_dashboard(games, spreads, "Fetched <now>")
+        self.assertEqual(html.count("JAX -3.5 (DraftKings)"), 1)
+        self.assertIn("Unavailable", html)
+        self.assertIn("Fetched &lt;now&gt;", html)
 
     def test_display_extreme_scores_including_ties(self):
         games = rank_games([
